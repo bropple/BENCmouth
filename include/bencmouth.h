@@ -38,7 +38,26 @@ extern "C" {
  * Because there is no malloc, queue capacities are fixed at build time.
  * Override any of these with -D to trade RAM against maximum utterance
  * length; the defaults suit a hosted build with room to spare.
+ *
+ * Two profiles set the defaults below, and any one of them can still be
+ * overridden on its own:
+ *
+ *   the PC build (the default) - the CLI, the GUI, the plugins, wasm. The
+ *     effects' delay lines are sized for 48 kHz, so a voice sounds the same in
+ *     a DAW at 48000 as it does here at 22050: the same room, the same echo.
+ *     The engine is 128 KB (130 on a 64-bit host).
+ *
+ *   -DBM_MCU=1, the microcontroller build (`make mcu`). The effects stage is
+ *     compiled out, which removes its code and every delay line, and the
+ *     engine's reservation shrinks to fit: 23 KB on a Cortex-M4, against 96 KB
+ *     of SRAM on the smallest part it has been sized for. With
+ *     -DBM_WITH_EFFECTS=1 on top, the delay lines are sized for 22050 Hz, the
+ *     rate a microcontroller runs this at, and the engine is 82 KB.
  * ------------------------------------------------------------------ */
+
+#ifndef BM_MCU
+#define BM_MCU 0
+#endif
 
 #ifndef BM_MAX_PHONEMES
 #define BM_MAX_PHONEMES 512     /* phonemes buffered per utterance */
@@ -362,7 +381,7 @@ float bm_voice_formant_scale(const bm_voice *voice, int index);
  * ------------------------------------------------------------------ */
 
 #ifndef BM_WITH_EFFECTS
-#define BM_WITH_EFFECTS 1
+#define BM_WITH_EFFECTS (!BM_MCU)
 #endif
 
 /* Comb delay line length, in samples. Must be a power of two - the read index
@@ -381,21 +400,31 @@ float bm_voice_formant_scale(const bm_voice *voice, int index);
  * by what fits: an echo is heard as a repeat rather than as a resonance from
  * about 80 ms, and stops sounding like a room and starts sounding like a
  * musical device somewhere past 300. 8192 samples is 372 ms at 22050 Hz, which
- * covers that whole span, and it is 32 KB - by a wide margin the largest thing
- * the engine holds. Halve it and the longest echo halves with it; nothing else
- * changes. */
+ * covers that whole span, and it is 32 KB. At 48 kHz the same 8192 is 170 ms,
+ * short of even the default 180 ms echo, so the PC build has 16384 - 341 ms at
+ * 48 kHz, 64 KB, by a wide margin the largest thing the engine holds. Halve it
+ * and the longest echo halves with it; nothing else changes. */
 #ifndef BM_ECHO_LEN
+#if BM_MCU
 #define BM_ECHO_LEN 8192
+#else
+#define BM_ECHO_LEN 16384
+#endif
 #endif
 
 /* Reverb scratch: four feedback combs and two allpasses, laid end to end in one
  * block. Not a power of two and not masked - the lines are prime-ish lengths on
  * purpose, so their repeats do not coincide and reinforce into a pitch, and
- * rounding them up to powers of two would undo exactly that. 3072 holds the
- * room at its full size up to about 23 kHz; above that the lines shrink
- * together, so 44100 Hz gets the same room at about half the size. */
+ * rounding them up to powers of two would undo exactly that. The lines need
+ * 2920 samples at 22050 Hz and more in proportion to the rate; past what the
+ * block holds they shrink together, a smaller room of the same shape. 6400 is
+ * full size to 48 kHz (25 KB), and the microcontroller's 3072 to 23 kHz. */
 #ifndef BM_REVERB_LEN
+#if BM_MCU
 #define BM_REVERB_LEN 3072
+#else
+#define BM_REVERB_LEN 6400
+#endif
 #endif
 
 #ifndef BM_CHORUS_LEN
@@ -624,20 +653,29 @@ typedef struct bm_engine bm_engine;
  * lines are 44 KB between them, and the engine went from 31 KB to 76 KB.
  *
  * 77,752 with the vocoder in it, which added 1,088 bytes of filter state and no
- * delay line at all.
+ * delay line at all, and 130,000 since the PC build's echo and reverb
+ * were sized for 48 kHz (127,908 on a Cortex-M4).
  *
  * That is a desktop number and it is meant to be. The embedded path has barely
  * moved: -DBM_WITH_EFFECTS=0 removes every one of these buffers along with the
- * stage that reads them, and the engine measures 19,120 bytes - so a
- * microcontroller build sets BM_ENGINE_RESERVED to 24576 and is done. Tuning
- * BM_ECHO_LEN and BM_REVERB_LEN down is the middle option.
+ * stage that reads them, and the engine measures 23,192 bytes on a Cortex-M4
+ * and 25,288 on a 64-bit host - so the microcontroller build (BM_MCU)
+ * reserves 28672, enough for either, so its tests run on the desktop too; or
+ * 90112 with its effects on (81,828 and 83,920).
+ * Tuning BM_ECHO_LEN and BM_REVERB_LEN down is the middle option.
  *
  * The 16 bytes that build did gain are the two vocoder parameters, twice over.
  * bm_effects is the settings, not the machinery, and it is not compiled out -
  * a build without the stage still accepts and stores a chain, so a voice file
  * written on a desktop loads on a microcontroller and simply does less. */
 #ifndef BM_ENGINE_RESERVED
-#define BM_ENGINE_RESERVED 131072
+#if BM_MCU && !BM_WITH_EFFECTS
+#define BM_ENGINE_RESERVED 28672
+#elif BM_MCU
+#define BM_ENGINE_RESERVED 90112
+#else
+#define BM_ENGINE_RESERVED 147456
+#endif
 #endif
 
 typedef union bm_engine_storage {

@@ -1106,6 +1106,21 @@ jobs:
           make test OPT="-O2 -DBM_FIXED_POINT=1"
           make clean
 
+      # The microcontroller build is the one that breaks first and is seen
+      # last, so it is built here for real: cross-compiled for a Cortex-M4F with
+      # warnings fatal, which also proves the engine fits the smaller
+      # reservation BM_MCU gives it (a static assert in bm_engine.c), with and
+      # without its effects. And its configuration's tests, run on the host.
+      - name: Microcontroller build
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-arm-none-eabi
+          make mcu WARN="-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror"
+          make mcu MCU_DEFS=-DBM_WITH_EFFECTS=1 WARN="-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror"
+          make clean
+          make test OPT="-O2 -DBM_MCU=1"
+          make clean
+
       - name: Build at -O0 with sanitizers
         run: |
           make clean

@@ -788,6 +788,7 @@ static void test_vocoder_survives_low_rates(void)
  * block at every rate, and the room still has to ring. */
 static void test_reverb_fits_every_rate(void)
 {
+#if BM_WITH_EFFECTS
     static const float RATES[] = { 8000.0f, 11025.0f, 22000.0f, 22050.0f,
                                    32000.0f, 44100.0f, 48000.0f, 96000.0f };
     int k, bad = 0;
@@ -832,6 +833,43 @@ static void test_reverb_fits_every_rate(void)
         if (late >= early)  { printf("      ^ does not decay\n"); bad++; }
     }
     check(bad == 0, "the reverb fits its block and rings at every rate");
+#endif
+}
+
+/* What the PC build's larger delay lines are for: a voice in a DAW at 44.1 or
+ * 48 kHz in the same room, with the same echo, as at the 22050 Hz it was
+ * designed at - not a room half the size and an echo cut short. The
+ * microcontroller build sizes them for 22050 and is exempt. */
+static void test_pc_build_keeps_the_room_at_48k(void)
+{
+#if BM_WITH_EFFECTS && !BM_MCU
+    static const float RATES[] = { 22050.0f, 44100.0f, 48000.0f };
+    static const unsigned LEN[BM_REVERB_LINES] = { 557, 617, 673, 743, 241, 89 };
+    int k, j, bad = 0;
+
+    printf("the PC build at 44.1 and 48 kHz\n");
+    for (k = 0; k < 3; k++) {
+        bm_effects_state st;
+        bm_effects       fx;
+        double want_echo = 0.180 * (double)RATES[k];
+
+        bm_effects_default(&fx);
+        fx.reverb = 0.5f;
+        fx.echo = 0.5f;
+        fx.echo_ms = 180.0f;
+        bm_effects_state_init(&st, RATES[k]);
+        bm_effects_state_set(&st, &fx);
+        for (j = 0; j < BM_REVERB_LINES; j++) {
+            double want = (double)LEN[j] * (double)RATES[k] / 22050.0;
+            if (fabs((double)st.verb_len[j] - want) > 1.0) bad++;
+        }
+        if (fabs((double)st.echo_delay - want_echo) > 1.0) bad++;
+        printf("    %5.0f Hz  longest comb %.1f ms, echo %.1f ms\n", RATES[k],
+               1000.0 * (double)st.verb_len[3] / (double)RATES[k],
+               1000.0 * (double)st.echo_delay / (double)RATES[k]);
+    }
+    check(bad == 0, "the same room and a 180 ms echo at every rate to 48 kHz");
+#endif
 }
 
 static void test_presets_and_params(void)
@@ -1018,6 +1056,7 @@ int main(void)
     test_echo_repeats();
     test_reverb_is_dense();
     test_reverb_fits_every_rate();
+    test_pc_build_keeps_the_room_at_48k();
     test_ambience_keeps_level();
     test_presets_and_params();
     test_presets_are_plausible();

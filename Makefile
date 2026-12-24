@@ -36,7 +36,7 @@ BIN  := bm
 DEMO  := vowel_demo
 SPEAK := speak_demo
 
-.PHONY: all default lib demo speak dict audio wasm gui gui-info clean-objs clean test check-freestanding gui-dict
+.PHONY: all default lib demo speak dict audio wasm gui gui-info clean-objs clean test check-freestanding gui-dict mcu
 
 # `make` on its own builds this: the library, the CLI and the two demos, with a
 # C compiler and nothing else. That property is load-bearing - it is what lets
@@ -65,6 +65,43 @@ check-freestanding:
 	@! grep -rnE '#[[:space:]]*include[[:space:]]*<(stdio|stdlib|math|string)\.h>' src/core/ \
 		|| (echo "core/ must not include hosted headers"; exit 1)
 	@echo "core is freestanding-clean"
+
+# The microcontroller build: the core alone, cross-compiled with -DBM_MCU=1
+# (bencmouth.h: the effects stage compiled out, the engine's reservation cut to
+# fit) for a Cortex-M4F by default, at -Os - which on the FPU parts is smaller
+# and faster than -O2 both. Rebuilt from scratch every time, because the
+# objects depend on MCU_ARCH and MCU_DEFS as much as on the source, and twenty
+# files take a second. MCU_DEFS adds to the profile: MCU_DEFS=-DBM_WITH_EFFECTS=1
+# puts the effects back with delay lines sized for 22050 Hz.
+MCU_CC   ?= arm-none-eabi-gcc
+MCU_AR   ?= arm-none-eabi-ar
+MCU_SIZE ?= arm-none-eabi-size
+MCU_NM   ?= arm-none-eabi-nm
+MCU_ARCH ?= -mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16
+MCU_DEFS ?=
+MCU_DIR  := build/mcu
+MCU_FLAGS = $(CSTD) $(WARN) -Os -ffreestanding -ffunction-sections -fdata-sections \
+            $(MCU_ARCH) -DBM_MCU=1 $(MCU_DEFS) -Iinclude -Isrc/core
+
+mcu:
+	@command -v $(MCU_CC) >/dev/null 2>&1 || { \
+		echo "make mcu needs $(MCU_CC): apt install gcc-arm-none-eabi," \
+		     "pacman -S arm-none-eabi-gcc, or brew install --cask gcc-arm-embedded"; exit 1; }
+	@mkdir -p $(MCU_DIR)
+	@rm -f $(MCU_DIR)/*.o $(MCU_DIR)/libbencmouth.a
+	@for c in $(CORE_SRC); do \
+		o=$(MCU_DIR)/$$(basename $$c .c).o; \
+		$(MCU_CC) $(MCU_FLAGS) -c $$c -o $$o || exit 1; \
+	done
+	@$(MCU_AR) rcs $(MCU_DIR)/libbencmouth.a $(MCU_DIR)/*.o
+	@$(MCU_CC) $(MCU_FLAGS) -c tools/mcu_size.c -o $(MCU_DIR)/mcu_size.probe
+	@echo "built $(MCU_DIR)/libbencmouth.a  ($(MCU_ARCH) $(MCU_DEFS))"
+	@$(MCU_SIZE) -t $(MCU_DIR)/libbencmouth.a | awk 'END { \
+		printf "  flash %d bytes (code and constants, before the linker drops what is unused)\n", $$1 + $$2 }'
+	@$(MCU_NM) -S $(MCU_DIR)/mcu_size.probe | awk '$$4 == "bm_mcu_engine" { e = $$2 } \
+		$$4 == "bm_mcu_storage" { s = $$2 } END { print e, s }' | { read e s; \
+		printf "  engine %d bytes, in a bm_engine_storage of %d (RAM, the caller's)\n" 0x$$e 0x$$s; }
+	@rm -f $(MCU_DIR)/mcu_size.probe
 
 # Built into the working directory rather than /tmp: MinGW appends .exe to an
 # extensionless -o target, so a hardcoded /tmp/bm_test compiles but then cannot

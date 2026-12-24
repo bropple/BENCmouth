@@ -1087,6 +1087,30 @@ Still open:
       bit-identically to before. Every rate from 4 kHz up now sits between 0.55 and 0.64
       where they used to reach four figures.
 
+## Sample rates, and two builds
+
+Found by singing a two-minute song over a backing track (benco-music's `sing.py`), which
+is the first thing that ever held this engine's timing against someone else's clock.
+
+- [x] **A frame keeps exact time at any rate.** A frame was `sample_rate / frame_rate`
+      samples rounded down - 220 at 22050 Hz, not 220.5 - so everything ran 0.23% fast and
+      the voice came in a quarter of a second early by the last chorus. `bm_measure()` was
+      right; the audio was not. The remainder now carries, frames alternate 220 and 221,
+      and `test_timing` holds a minute of notes to a sample at seven rates.
+- [x] **The reverb fits its block at any rate.** Above 23 kHz its lines were clamped one
+      at a time and the last three put one sample past the end of the block, onto
+      `verb_at`: `bm -r 44100 -e Hall` segfaulted, and so would the plugin in a 48 kHz
+      host. They now shrink together, a smaller room of the same shape, and
+      `test_effects` checks every line inside the block from 8 to 96 kHz.
+- [x] **A PC build and a microcontroller build.** Which is what made the second fix
+      cheap to finish properly: the PC build (the default) sizes the echo and reverb for
+      48 kHz, so a voice in a DAW keeps its room and its echo - 16384 and 6400 samples,
+      an engine of 128 KB. `-DBM_MCU=1` compiles the effects out and reserves 28 KB (an
+      engine of 23 KB on a Cortex-M4); with its effects put back, the lines are sized for
+      the 22050 Hz it runs at. `make mcu` cross-compiles the core and reports its flash
+      and RAM, and CI builds it for a Cortex-M4F with warnings fatal and runs the
+      profile's tests.
+
 ## Known, and recorded rather than fixed
 
 - **The default voices engage the limiter on long sentences.** On "The quick brown fox

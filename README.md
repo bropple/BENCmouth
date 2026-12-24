@@ -16,9 +16,10 @@ public-domain 1976 US Naval Research Laboratory report. See `ref/README.md` for 
 provenance.
 
 **No dynamic allocation. No libm in the core. No I/O below the host layer.** The engine
-holds all its state in caller-supplied storage — 19 KB without the effects stage, 76 KB
-with it, since two of those effects are delay lines — which means it drops into a
-microcontroller, an audio callback, or a WASM module unchanged.
+holds all its state in caller-supplied storage — 23 KB in the microcontroller build, which
+compiles the effects stage out, and 128 KB in the PC build, whose echo and reverb are delay
+lines sized for 48 kHz — which means it drops into a microcontroller, an audio callback, or
+a WASM module unchanged. See [Two builds](#two-builds-pc-and-microcontroller).
 
 ![the BENCmouth GUI](assets/gui.png)
 
@@ -94,6 +95,29 @@ selectable and the default is too old for `stdint.h` usage in the public header.
 > strict pass with `-Werror` and one under AddressSanitizer and UBSan. If a documented
 > build path breaks, that is a bug rather than a limitation.
 
+### Two builds: PC and microcontroller
+
+The same source builds two ways, and the difference is only defaults in `bencmouth.h`:
+
+| | PC (the default) | Microcontroller (`-DBM_MCU=1`) |
+|---|---|---|
+| for | the CLI, the GUI, the plugins, wasm | a Cortex-M part, serial in and audio out |
+| effects | compiled in | compiled out (`-DBM_WITH_EFFECTS=1` puts them back) |
+| echo, reverb | sized for 48 kHz: the same room and echo at 44.1 or 48 kHz in a DAW as at 22050 | sized for 22050 Hz, the rate a microcontroller runs it at |
+| engine | 128 KB | 23 KB on a Cortex-M4; 82 KB with effects |
+
+```
+make mcu                              # the core for a Cortex-M4F: build/mcu/libbencmouth.a, and its size
+make mcu MCU_ARCH="-mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16"
+make test OPT="-O2 -DBM_MCU=1"        # the microcontroller configuration's tests, on the desktop
+```
+
+`make mcu` needs `arm-none-eabi-gcc` (`apt install gcc-arm-none-eabi`, `pacman -S
+arm-none-eabi-gcc`, `brew install --cask gcc-arm-embedded`), and builds at `-Os`, which on
+the FPU parts is both smaller and faster than `-O2`. Any single setting can still be
+overridden on its own, in either build: `-DBM_ECHO_LEN=4096` keeps the effects and halves
+the longest echo.
+
 ### Make targets
 
 | Target | Result |
@@ -101,6 +125,7 @@ selectable and the default is too old for `stdint.h` usage in the public header.
 | `make` | library, `bm`, and both demos — needs only a C compiler |
 | `make all` | **everything**: dictionary, live audio, GUI and wasm, each in its best configuration |
 | `make lib` | `libbencmouth.a` only |
+| `make mcu` | the core cross-compiled for a Cortex-M4F, and its flash and RAM (needs `arm-none-eabi-gcc`) |
 | `make bm` | the CLI only |
 | `make audio` | compile live playback in and rebuild |
 | `make wasm` | build `bencmouth.wasm` (needs clang and lld) |
