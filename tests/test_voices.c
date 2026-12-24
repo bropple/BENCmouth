@@ -807,6 +807,64 @@ static void test_random_voices(void)
     check(hot == 0, "low-flutter voices get their gain trimmed");
 }
 
+/* No preset may surge past the limiter at a common sample rate. A nasal's
+ * zero used to jump to its new place at the frame boundary, and the jump
+ * stepped the output by however much the old and new weights disagreed about
+ * the last three samples: a click, which the first formant rang with. Its size
+ * depended on where frame boundaries fell in the glottal cycle, so it came and
+ * went with the sample rate - Duchess reached 1.55 on "brown" at 22050 and
+ * 1.23 at 44100, and Bright and Grizzled had smaller ones - while every frame
+ * of the voice itself was well inside the limiter. The text goes through the
+ * rules rather than the dictionary so that the phonemes, and so the result, do
+ * not depend on whether a dictionary was compiled in. */
+static void test_no_preset_surges_at_any_rate(void)
+{
+    static const uint32_t RATES[] = { 22050u, 44100u, 48000u };
+    static bm_sample buf[48000 * 8];
+    static bm_engine_storage storage;
+    int    k, bad = 0;
+    size_t r;
+
+    printf("every preset at 22050, 44100 and 48000 Hz\n");
+    for (k = 0; k < bm_voice_preset_count(); k++) {
+        const bm_voice *v = bm_voice_preset_at(k);
+        for (r = 0; r < sizeof RATES / sizeof RATES[0]; r++) {
+            bm_config  cfg;
+            bm_engine *e = 0;
+            size_t     got = 0, n, i;
+            double     peak = 0.0;
+
+            bm_config_default(&cfg);
+            cfg.voice = *v;
+            cfg.sample_rate = RATES[r];
+            cfg.use_dict = 0;
+            if (bm_engine_init(&storage, &cfg, &e) != BM_OK ||
+                bm_speak_text(e, "The quick brown fox jumps over the lazy dog.", 0)
+                    != BM_OK) {
+                bad++;
+                continue;
+            }
+            while ((n = bm_read(e, buf + got, sizeof buf / sizeof buf[0] - got)) > 0) {
+                got += n;
+            }
+            for (i = 0; i < got; i++) {
+#if BM_SAMPLE_FLOAT
+                double m = fabs((double)buf[i]);
+#else
+                double m = fabs((double)buf[i]) / 32767.0;
+#endif
+                if (m > peak) peak = m;
+            }
+            if (peak >= 0.85) {
+                printf("    %-20s %5u Hz  peak %.3f\n", v->name ? v->name : "?",
+                       (unsigned)RATES[r], peak);
+                bad++;
+            }
+        }
+    }
+    check(bad == 0, "no preset reaches the limiter (0.85) at any of them");
+}
+
 int main(void)
 {
     printf("\nBENCmouth voice tests\n\n");
@@ -822,6 +880,7 @@ int main(void)
     test_every_field_has_a_key();
     test_coarticulation_is_optional();
     test_retro_golden();
+    test_no_preset_surges_at_any_rate();
     printf("\n%s (%d failure%s)\n\n",
            failures ? "FAILED" : "all passed",
            failures, failures == 1 ? "" : "s");

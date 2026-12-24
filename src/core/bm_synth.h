@@ -46,6 +46,15 @@ typedef struct bm_synth {
     bm_resonator cascade[BM_NFORMANTS];
     bm_resonator nasal_pole;
     bm_resonator nasal_zero;
+    /* Where nasal_zero's coefficients are going. They chase it a sample at a
+     * time, as the amplitudes do, instead of jumping at the frame boundary:
+     * the zero is three taps with weights up to ~160 (unity gain at DC from a
+     * zero near 270 Hz), so a jump steps the output by however much those
+     * weights disagree about the last three samples - a click, which the
+     * cascade's first formant then rings with. Into a nasal, sweeping from
+     * 270 Hz to 2 kHz in three frames, that was a 20 dB burst at F1 whose size
+     * depended on where the frame boundaries fell in the glottal cycle. */
+    bm_resonator nasal_zero_to;
     bm_resonator parallel[BM_NFORMANTS];
 
     /* Linear amplitudes, resolved from the frame's dB values once per frame

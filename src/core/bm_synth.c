@@ -60,6 +60,7 @@ void bm_synth_init(bm_synth *s, float sample_rate)
     }
     bm_resonator_set(&s->nasal_pole, 270.0f, 100.0f, s->sample_rate);
     bm_antiresonator_set(&s->nasal_zero, 270.0f, 100.0f, s->sample_rate);
+    s->nasal_zero_to = s->nasal_zero;
 
     s->amp_voicing = BM_ZERO;
     s->amp_aspiration = BM_ZERO;
@@ -122,7 +123,7 @@ void bm_synth_set_frame(bm_synth *s, const bm_frame *f)
 
     bm_resonator_set(&s->nasal_pole, f->nasal_pole_f, f->nasal_pole_bw,
                      s->sample_rate);
-    bm_antiresonator_set(&s->nasal_zero, f->nasal_zero_f, f->nasal_zero_bw,
+    bm_antiresonator_set(&s->nasal_zero_to, f->nasal_zero_f, f->nasal_zero_bw,
                          s->sample_rate);
 
     s->amp_voicing    = BM_AMP(f->av);
@@ -214,6 +215,9 @@ float bm_synth_tick(bm_synth *s)
 
     /* Nasal zero before the pole: the zero is what makes a nasal sound nasal.
      * A pole on its own only sounds muffled. */
+    BM_CHASE(s->nasal_zero.a, s->nasal_zero_to.a, s->amp_smooth);
+    BM_CHASE(s->nasal_zero.b, s->nasal_zero_to.b, s->amp_smooth);
+    BM_CHASE(s->nasal_zero.c, s->nasal_zero_to.c, s->amp_smooth);
     out = BM_TICK_ANTI(&s->nasal_zero, cascade_in);
     out = BM_TICK_RES(&s->nasal_pole, out);
     for (i = 0; i < BM_NFORMANTS; i++) {

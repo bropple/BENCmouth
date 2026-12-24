@@ -1110,6 +1110,16 @@ is the first thing that ever held this engine's timing against someone else's cl
       the 22050 Hz it runs at. `make mcu` cross-compiles the core and reports its flash
       and RAM, and CI builds it for a Cortex-M4F with warnings fatal and runs the
       profile's tests.
+- [x] **A nasal no longer clicks on its way in.** The nasal zero's three weights jumped
+      to their new values at the frame boundary, and with weights up to ~160 that
+      stepped the output - a click the first formant then rang with, sized by where the
+      boundary fell in the glottal cycle. So it came and went with the sample rate:
+      Duchess reached 1.55 on "brown" at 22050 once frames kept exact time, and 1.23 at
+      44.1 kHz in 0.3.2 already; BENCmouth itself hit the limiter at 44.1 kHz on "Mary
+      made more lemon meringue". The weights now chase their targets a sample at a time,
+      as the amplitudes always have. RMS is unchanged in every preset; the peaks come
+      down to where the voice itself is. `test_voices` holds every preset under the
+      limiter at 22050, 44100 and 48000 Hz.
 
 ## Known, and recorded rather than fixed
 
