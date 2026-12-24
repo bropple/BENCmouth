@@ -840,7 +840,9 @@ bm_result bm_text_to_phonemes_ex(const char *text, size_t text_len,
                                  unsigned flags);
 
 /* Drives the DSP directly from a caller-supplied frame, ignoring any queued
- * speech. Renders exactly one frame period worth of samples. */
+ * speech. Renders one frame period worth of samples: sample_rate / frame_rate,
+ * which when that is not a whole number (22050 / 100) alternates between the
+ * two nearest lengths so that successive frames keep exact time. */
 size_t bm_render_frame(bm_engine *engine, const bm_frame *frame,
                        bm_sample *out, size_t max_samples);
 

@@ -319,6 +319,57 @@ static void test_measurement_matches_the_audio(void)
     }
 }
 
+/* The audio has to keep time over a whole song, not only over a note. A frame
+ * was sample_rate / frame_rate samples rounded down, so at 22050 Hz every frame
+ * was 220 samples rather than 220.5 and the voice ran 0.23% fast: 2 ms in a
+ * second, nothing anyone could hear against the last test's tolerance, and a
+ * quarter of a second early against a backing track by the end of two minutes.
+ * So a minute of notes, at rates that divide by the frame rate and rates that
+ * do not, has to come out a minute long to within a sample or two. */
+static void test_a_minute_keeps_time(void)
+{
+    static const uint32_t RATES[] = { 8000u, 11025u, 16000u, 22000u, 22050u,
+                                      44100u, 48000u };
+    static bm_sample  buf[48000 * 62];
+    static char       score[60 * 40];
+    bm_engine_storage storage;
+    bm_config         cfg;
+    size_t            r, k, len = 0;
+
+    printf("a minute of notes, at every rate\n");
+
+    for (k = 0; k < 60; k++) {
+        len += (size_t)sprintf(score + len, "[dur 1000][note %s] AA1 ",
+                               (k % 2) ? "C4" : "G3");
+    }
+    for (r = 0; r < sizeof RATES / sizeof RATES[0]; r++) {
+        bm_engine *e = 0;
+        uint32_t   predicted = 0;
+        size_t     got = 0, n;
+        double     tail, off;
+
+        bm_config_default(&cfg);
+        cfg.markup = 1;
+        cfg.sample_rate = RATES[r];
+        check(bm_measure(&scratch, &cfg, score, 0, 0, 0, 0, &predicted) == BM_OK &&
+              predicted == 60000u, "a minute of [dur 1000] measures 60000 ms");
+        if (bm_engine_init(&storage, &cfg, &e) != BM_OK ||
+            bm_speak_phonemes(e, score, 0) != BM_OK) {
+            check(0, "the minute sings");
+            return;
+        }
+        while ((n = bm_read(e, buf + got, (sizeof buf / sizeof buf[0]) - got)) > 0) {
+            got += n;
+        }
+        /* Less the ring-out, which is BM_TAIL_MS (100) with no effects on. */
+        tail = (double)RATES[r] * 0.1;
+        off = (double)got - tail - (double)predicted * (double)RATES[r] / 1000.0;
+        printf("    %5u Hz  %8lu samples, %+.1f from a minute and the ring-out\n",
+               (unsigned)RATES[r], (unsigned long)got, off);
+        check(off > -2.0 && off < 2.0, "the minute is a minute long, to a sample");
+    }
+}
+
 int main(void)
 {
     printf("\nBENCmouth timing tests\n\n");
@@ -330,6 +381,7 @@ int main(void)
     test_spans_describe_the_utterance();
     test_api_edges();
     test_measurement_matches_the_audio();
+    test_a_minute_keeps_time();
     printf("\n%s (%d failure%s)\n\n",
            failures ? "FAILED" : "all passed",
            failures, failures == 1 ? "" : "s");

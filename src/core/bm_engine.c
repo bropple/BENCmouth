@@ -29,7 +29,16 @@ struct bm_engine {
     bm_frame_gen gen;
     bm_synth     synth;
 
-    size_t samples_per_frame;
+    /* A frame is sample_rate / frame_rate samples, and that is rarely a whole
+     * number: 22050 / 100 is 220.5. Truncating it made every frame 9.977 ms
+     * and a sung score 0.23% fast - a quarter of a second early by the end of
+     * a two-minute song, against a backing track that was not. So a frame is
+     * samples_per_frame samples, plus one whenever the remainder carried in
+     * frame_carry reaches a whole sample: 220, 221, 220, 221 at 22050, which
+     * is 10 ms exactly every two frames and never more than a sample out. */
+    size_t   samples_per_frame;
+    uint32_t frame_extra;  /* sample_rate % frame_rate */
+    uint32_t frame_carry;  /* the remainder so far, in 1/frame_rate samples */
     size_t samples_left;   /* remaining in the current frame */
     size_t tail_left;
     int    active;
@@ -72,7 +81,25 @@ static void recompute_rates(struct bm_engine *e)
     uint32_t sr = (e->config.sample_rate > 0u) ? e->config.sample_rate : 22050u;
 
     e->samples_per_frame = (size_t)(sr / fr);
-    if (e->samples_per_frame == 0) e->samples_per_frame = 1;
+    e->frame_extra = sr % fr;
+    if (e->samples_per_frame == 0) {
+        e->samples_per_frame = 1;
+        e->frame_extra = 0;
+    }
+}
+
+/* The length of the next frame, in samples - see frame_carry. */
+static size_t next_frame_len(struct bm_engine *e)
+{
+    size_t n = e->samples_per_frame;
+    uint32_t fr = (e->config.frame_rate > 0u) ? e->config.frame_rate : 100u;
+
+    e->frame_carry += e->frame_extra;
+    if (e->frame_carry >= fr) {
+        e->frame_carry -= fr;
+        n++;
+    }
+    return n;
 }
 
 bm_result bm_engine_init(bm_engine_storage *storage, const bm_config *config,
@@ -104,6 +131,7 @@ bm_result bm_engine_init(bm_engine_storage *storage, const bm_config *config,
     bm_frame_gen_init(&e->gen, (float)cfg.frame_rate, &cfg.voice);
 
     e->samples_left = 0;
+    e->frame_carry = 0;
     e->tail_left = 0;
     e->active = 0;
 
@@ -118,6 +146,7 @@ void bm_engine_reset(bm_engine *engine)
     bm_synth_reset(&engine->synth);
     bm_frame_gen_reset(&engine->gen);
     engine->samples_left = 0;
+    engine->frame_carry = 0;
     engine->tail_left = 0;
     engine->active = 0;
 }
@@ -145,6 +174,7 @@ static void begin_utterance(struct bm_engine *e)
 {
     bm_synth_reset(&e->synth);
     e->samples_left = 0;
+    e->frame_carry = 0;
     {
         /* Whichever is longer: the fixed ring-out for the vocal tract, or what
          * the effects chain says it needs. Without this an echo was cut off
@@ -222,7 +252,7 @@ size_t bm_read(bm_engine *engine, bm_sample *out, size_t max_samples)
 
             if (bm_frame_gen_next(&engine->gen, &f)) {
                 bm_synth_set_frame(&engine->synth, &f);
-                engine->samples_left = engine->samples_per_frame;
+                engine->samples_left = next_frame_len(engine);
             } else if (engine->tail_left > 0) {
                 engine->samples_left = engine->tail_left;
                 engine->tail_left = 0;
@@ -253,7 +283,7 @@ size_t bm_render_frame(bm_engine *engine, const bm_frame *frame,
 
     bm_synth_set_frame(&engine->synth, frame);
 
-    n = engine->samples_per_frame;
+    n = next_frame_len(engine);
     if (n > max_samples) n = max_samples;
 
     for (i = 0; i < n; i++) out[i] = to_sample(bm_synth_tick(&engine->synth));
