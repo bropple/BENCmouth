@@ -4,6 +4,41 @@ An original work in the spirit of S.A.M., built from the published literature on
 cascade/parallel formant synthesis rather than from any existing implementation.
 See `ref/README.md` for provenance, including the sources deliberately not consulted.
 
+## New in 0.4.0
+
+**It keeps time.** A frame was the sample rate divided by 100, rounded down, so at the
+default 22050 Hz every 10 ms frame was 9.977 ms and everything ran 0.23% fast. Nobody
+hears that in a sentence. Sing a two-minute song over a backing track and the voice comes
+in a quarter of a second early by the last chorus — which is how it was found. Frames now
+carry the remainder, alternating 220 and 221 samples, and keep exact time at any rate.
+`bm_measure()` was right all along; the audio now agrees with it.
+
+**The reverb no longer crashes at 44.1 or 48 kHz.** Its delay lines outgrew their buffer
+above about 23 kHz, and the last of them was placed one sample past the end of it:
+`bm -r 44100 -e Hall` segfaulted, and so would the plugin in any host running at 44.1 or
+48 kHz with the reverb up. If the plugin has ever taken your DAW down, this is very likely
+why.
+
+**A voice sounds the same in a DAW as it does here.** The PC build — the CLI, the GUI, the
+plugins — now sizes the echo and the reverb for 48 kHz, so at 44.1 or 48 kHz you get the
+same room and the same echo as at 22050, where before the room shrank to half its size and
+the echo was cut short (8192 samples is 170 ms at 48 kHz, short of the default 180).
+
+**Nasals no longer click on the way in.** The nasal zero jumped to its new place at each
+frame boundary, and the jump was a click the first formant rang with — at 44.1 kHz,
+Duchess's "brown" hit the limiter at 1.23, and the default voice did on "Mary made more
+lemon meringue". It now moves a sample at a time, as the amplitudes always have. Loudness
+is unchanged in every preset; the peaks come down to where the voice is.
+
+**A microcontroller build.** `-DBM_MCU=1` compiles the effects stage out and reserves 28
+KB for the engine (23 KB of it used on a Cortex-M4); with `-DBM_WITH_EFFECTS=1` the echo
+and reverb come back sized for 22050 Hz. `make mcu` cross-compiles the core for a
+Cortex-M4F and reports its flash and RAM — 35 KB and 23 KB. CI builds it on every push.
+
+For anyone linking the library: `bm_engine_storage` is larger in the PC build (144 KB,
+from 128) and smaller in the microcontroller one, so rebuild against the new header
+rather than mixing it with an old one.
+
 ## New in 0.3.2
 
 **Windows: it installs into `C:\Program Files\BENCO\BENCmouth`** rather than
