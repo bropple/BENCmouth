@@ -391,7 +391,9 @@ float bm_voice_formant_scale(const bm_voice *voice, int index);
 /* Reverb scratch: four feedback combs and two allpasses, laid end to end in one
  * block. Not a power of two and not masked - the lines are prime-ish lengths on
  * purpose, so their repeats do not coincide and reinforce into a pitch, and
- * rounding them up to powers of two would undo exactly that. */
+ * rounding them up to powers of two would undo exactly that. 3072 holds the
+ * room at its full size up to about 23 kHz; above that the lines shrink
+ * together, so 44100 Hz gets the same room at about half the size. */
 #ifndef BM_REVERB_LEN
 #define BM_REVERB_LEN 3072
 #endif

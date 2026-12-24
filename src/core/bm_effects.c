@@ -332,7 +332,8 @@ bm_result bm_effects_set_param(bm_effects *effects, const char *key,
  * not have. The allpasses are much shorter: their job is to disperse a single
  * impulse across a few milliseconds, not to add time.
  *
- * These sum to 3067, which is what BM_REVERB_LEN is 3072 for. */
+ * These sum to 2920, inside BM_REVERB_LEN's 3072: the room is full size up
+ * to about 23 kHz, and smaller in proportion above that. */
 #if BM_WITH_EFFECTS
 static const unsigned BM_VERB_LEN[BM_REVERB_LINES] = {
     557, 617, 673, 743,     /* combs     - 25 to 34 ms */
@@ -699,24 +700,41 @@ void bm_effects_state_set(bm_effects_state *s, const bm_effects *e)
 
     /* ---- reverb ---- */
     {
+        /* The lines scale with the rate so the room is the same size in
+         * milliseconds - until they would not fit in the block, and then all of
+         * them scale down together, which is a smaller room with the same
+         * proportions. Clamping them one at a time instead, as this once did,
+         * fitted the first lines whole and gave every one after them a single
+         * sample at the very end of the block, one past it: at 44100 Hz the
+         * fourth comb and both allpasses wrote to verb_buf[BM_REVERB_LEN],
+         * which is verb_at, and the next read was anywhere. Rounding each
+         * length down keeps their sum inside the block by construction. */
         float scale = s->sample_rate / 22050.0f;
-        unsigned off = 0;
+        float fit;
+        unsigned total = 0, off = 0;
         int k;
+
+        for (k = 0; k < BM_REVERB_LINES; k++) total += BM_VERB_LEN[k];
+        fit = (float)BM_REVERB_LEN / (float)total;
+        if (scale > fit) scale = fit;
 
         for (k = 0; k < BM_REVERB_LINES; k++) {
             float want = (float)BM_VERB_LEN[k] * scale;
             unsigned len = (unsigned)(want < 1.0f ? 1.0f : want);
 
-            /* Clamped to what is left, so a high sample rate gives a smaller
-             * room rather than reading off the end of the block. */
-            if (off + len > (unsigned)BM_REVERB_LEN) {
+            /* Only reached with BM_REVERB_LEN set too small for six lines. */
+            if (len > (unsigned)BM_REVERB_LEN - off) {
                 len = (unsigned)BM_REVERB_LEN - off;
-                if (len < 1u) len = 1u;
+            }
+            if (len < 1u) {
+                len = 1u;
+                off = (unsigned)BM_REVERB_LEN - 1u;
             }
             s->verb_off[k] = off;
             s->verb_len[k] = len;
+            if (s->verb_at[k] >= len) s->verb_at[k] = 0u;
             off += len;
-            if (off > (unsigned)BM_REVERB_LEN) off = (unsigned)BM_REVERB_LEN;
+            if (off > (unsigned)BM_REVERB_LEN - 1u) off = (unsigned)BM_REVERB_LEN - 1u;
         }
 
         s->verb_fb  = BM_VERB_FB_MIN +

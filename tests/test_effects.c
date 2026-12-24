@@ -781,6 +781,59 @@ static void test_vocoder_survives_low_rates(void)
     check(bad == 0, "every rate produces a finite, audible, sane output");
 }
 
+/* The reverb's six lines share one block, sized for 22050 Hz. At a higher rate
+ * they used to be clamped one at a time, which left the last of them a single
+ * sample one past the end of the block: 44100 Hz with the reverb on wrote over
+ * the state that follows it and crashed. Every line has to lie inside the
+ * block at every rate, and the room still has to ring. */
+static void test_reverb_fits_every_rate(void)
+{
+    static const float RATES[] = { 8000.0f, 11025.0f, 22000.0f, 22050.0f,
+                                   32000.0f, 44100.0f, 48000.0f, 96000.0f };
+    int k, bad = 0;
+
+    printf("reverb across sample rates\n");
+
+    for (k = 0; k < (int)(sizeof RATES / sizeof RATES[0]); k++) {
+        bm_effects_state st;
+        bm_effects       fx;
+        size_t i, n, inside = 1;
+        double early = 0.0, late = 0.0, peak = 0.0;
+        int    j;
+
+        bm_effects_default(&fx);
+        fx.reverb = 1.0f;
+        fx.reverb_size = 0.6f;
+        bm_effects_state_init(&st, RATES[k]);
+        bm_effects_state_set(&st, &fx);
+
+        for (j = 0; j < BM_REVERB_LINES; j++) {
+            if (st.verb_len[j] < 1u ||
+                st.verb_off[j] + st.verb_len[j] > (unsigned)BM_REVERB_LEN) {
+                inside = 0;
+            }
+        }
+
+        /* An impulse, then a second of what the room does with it. */
+        n = (size_t)RATES[k];
+        for (i = 0; i < n; i++) {
+            float  y = bm_effects_tick(&st, i == 0 ? 1.0f : 0.0f);
+            double m = fabs((double)y);
+            if (!(y == y) || m > 100.0) { bad++; break; }
+            if (i > 0 && m > peak) peak = m;
+            if (i > 0 && i < n / 10) early += (double)y * y;
+            if (i > n / 2) late += (double)y * y;
+        }
+        printf("    %5.0f Hz  combs %4u %4u %4u %4u  tail %.4f -> %.6f\n",
+               RATES[k], st.verb_len[0], st.verb_len[1], st.verb_len[2],
+               st.verb_len[3], sqrt(early), sqrt(late));
+        if (!inside)        { printf("      ^ a line outside the block\n"); bad++; }
+        if (peak < 0.001)   { printf("      ^ no room\n"); bad++; }
+        if (late >= early)  { printf("      ^ does not decay\n"); bad++; }
+    }
+    check(bad == 0, "the reverb fits its block and rings at every rate");
+}
+
 static void test_presets_and_params(void)
 {
     static const char *KEYS[] = {
@@ -964,6 +1017,7 @@ int main(void)
     test_vocoder_survives_low_rates();
     test_echo_repeats();
     test_reverb_is_dense();
+    test_reverb_fits_every_rate();
     test_ambience_keeps_level();
     test_presets_and_params();
     test_presets_are_plausible();
